@@ -1,0 +1,3 @@
+[submodule "LibreQuake"]
+	path = LibreQuake
+	url = https://github.com/lavenderdotpet/LibreQuake
