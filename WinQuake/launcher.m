@@ -6,9 +6,10 @@
 #import <CommonCrypto/CommonCrypto.h>
 #import <unistd.h>
 
-#define SHAREWARE_ZIP_URL @"https://ftp.gamers.org/pub/games/idgames2/idstuff/quake/quake106.zip"
+#define LIBREQUAKE_ZIP_URL @"https://github.com/lavenderdotpet/LibreQuake/releases/download/v0.09-beta/full.zip"
+#define LIBREQUAKE_ZIP_MD5 @"e3a6ceef63ccd5438b29a1c40c7f771b"
+#define ZIP_SIZE          115678161
 #define SHAREWARE_MD5     @"5906e5998fc3d896ddaf5e6a62e03abb"
-#define ZIP_SIZE          9094045
 
 #pragma mark - Utilities
 
@@ -216,11 +217,20 @@ static NSColor *ColorPlayBtnHover(void){ return [NSColor colorWithCalibratedRed:
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification
 {
-    // Auto-copy bundled pak on first run
     if (!HasGameData()) {
-        NSString *bundledPak = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"id1/pak0.pak"];
+        NSString *bundledId1 = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"id1"];
+        NSString *bundledPak = [bundledId1 stringByAppendingPathComponent:@"pak0.pak"];
         if ([[NSFileManager defaultManager] fileExistsAtPath:bundledPak]) {
-            [self copyPakFilesFromDir:[bundledPak stringByDeletingLastPathComponent]];
+            [self copyPakFilesFromDir:bundledId1];
+        }
+    } else {
+        NSString *installed = MD5OfFile(PakPath());
+        if ([installed isEqualToString:SHAREWARE_MD5]) {
+            NSString *bundledId1 = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"id1"];
+            NSString *bundledPak = [bundledId1 stringByAppendingPathComponent:@"pak0.pak"];
+            if ([[NSFileManager defaultManager] fileExistsAtPath:bundledPak]) {
+                [self copyPakFilesFromDir:bundledId1];
+            }
         }
     }
 
@@ -420,7 +430,7 @@ static NSColor *ColorPlayBtnHover(void){ return [NSColor colorWithCalibratedRed:
     y -= 24;
 
     // Download / replace data action row
-    downloadSharewareBtn = [self smallButton:@"Download Shareware"
+    downloadSharewareBtn = [self smallButton:@"Download LibreQuake"
                                        frame:NSMakeRect(margin, y - 30, 140, 28)];
     [downloadSharewareBtn setTarget:self];
     [downloadSharewareBtn setAction:@selector(startDownload:)];
@@ -726,7 +736,7 @@ static NSColor *ColorPlayBtnHover(void){ return [NSColor colorWithCalibratedRed:
             [statusLabel setStringValue:@""];
         }
     } else {
-        [statusLabel setStringValue:@"No game data found. Download shareware or select existing data."];
+        [statusLabel setStringValue:@"No game data found. LibreQuake is bundled — or download it if needed."];
     }
 }
 
@@ -849,9 +859,9 @@ static NSColor *ColorPlayBtnHover(void){ return [NSColor colorWithCalibratedRed:
     [progressBar setHidden:NO];
     [progressBar setMaxValue:ZIP_SIZE];
     [progressBar setDoubleValue:0];
-    [statusLabel setStringValue:@"Downloading quake106.zip…"];
+    [statusLabel setStringValue:@"Downloading LibreQuake full.zip…"];
 
-    NSURL *url = [NSURL URLWithString:SHAREWARE_ZIP_URL];
+    NSURL *url = [NSURL URLWithString:LIBREQUAKE_ZIP_URL];
     NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration defaultSessionConfiguration];
     NSURLSession *session = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:[NSOperationQueue mainQueue]];
     downloadTask = [session downloadTaskWithURL:url];
@@ -876,9 +886,8 @@ totalBytesExpectedToWrite:(int64_t)totalBytesExpectedToWrite
 {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *tmpDir = NSTemporaryDirectory();
-    NSString *zipPath = [tmpDir stringByAppendingPathComponent:@"quake106.zip"];
-    NSString *resPath = [tmpDir stringByAppendingPathComponent:@"resource.1"];
-    NSString *extractDir = [tmpDir stringByAppendingPathComponent:@"quake_extract"];
+    NSString *zipPath = [tmpDir stringByAppendingPathComponent:@"librequake_full.zip"];
+    NSString *extractDir = [tmpDir stringByAppendingPathComponent:@"librequake_extract"];
     NSError *err = nil;
 
     [fm removeItemAtPath:zipPath error:nil];
@@ -888,62 +897,39 @@ totalBytesExpectedToWrite:(int64_t)totalBytesExpectedToWrite
         return;
     }
 
+    NSString *zipMd5 = MD5OfFile(zipPath);
+    if (![zipMd5 isEqualToString:LIBREQUAKE_ZIP_MD5]) {
+        [fm removeItemAtPath:zipPath error:nil];
+        [self downloadFailed:@"File verification failed (MD5 mismatch)."];
+        return;
+    }
+
     [statusLabel setStringValue:@"Extracting archive…"];
     [progressBar setIndeterminate:YES];
     [progressBar startAnimation:nil];
 
+    [fm removeItemAtPath:extractDir error:nil];
+    [fm createDirectoryAtPath:extractDir withIntermediateDirectories:YES attributes:nil error:nil];
+
     NSTask *unzipTask = [[NSTask alloc] init];
     [unzipTask setLaunchPath:@"/usr/bin/unzip"];
-    [unzipTask setArguments:@[ @"-o", @"-j", zipPath, @"resource.1", @"-d", tmpDir ]];
+    [unzipTask setArguments:@[ @"-o", zipPath, @"full/id1/*.pak", @"-d", extractDir ]];
     [unzipTask setStandardOutput:[NSPipe pipe]];
     [unzipTask setStandardError:[NSPipe pipe]];
     [unzipTask launch];
     [unzipTask waitUntilExit];
 
-    if (![fm fileExistsAtPath:resPath]) {
-        [self downloadFailed:@"Could not extract resource.1 from zip."];
-        return;
-    }
-
-    [statusLabel setStringValue:@"Extracting LZH archive…"];
-    [fm removeItemAtPath:extractDir error:nil];
-    [fm createDirectoryAtPath:extractDir withIntermediateDirectories:YES attributes:nil error:nil];
-
-    NSTask *tarTask = [[NSTask alloc] init];
-    [tarTask setLaunchPath:@"/usr/bin/tar"];
-    [tarTask setCurrentDirectoryPath:extractDir];
-    [tarTask setArguments:@[ @"-xf", resPath, @"ID1/PAK0.PAK" ]];
-    [tarTask setStandardOutput:[NSPipe pipe]];
-    [tarTask setStandardError:[NSPipe pipe]];
-    [tarTask launch];
-    [tarTask waitUntilExit];
-
-    NSString *extractedPak = [extractDir stringByAppendingPathComponent:@"ID1/PAK0.PAK"];
-    if (![fm fileExistsAtPath:extractedPak]) {
-        [self downloadFailed:@"Could not extract pak0.pak from LZH archive."];
+    NSString *srcId1 = [extractDir stringByAppendingPathComponent:@"full/id1"];
+    NSString *extractedPak0 = [srcId1 stringByAppendingPathComponent:@"pak0.pak"];
+    if (![fm fileExistsAtPath:extractedPak0]) {
+        [self downloadFailed:@"Could not extract pak0.pak from LibreQuake archive."];
         return;
     }
 
     [statusLabel setStringValue:@"Installing…"];
-    NSString *destDir = DataDir();
-    NSString *destPath = PakPath();
-    [fm createDirectoryAtPath:destDir withIntermediateDirectories:YES attributes:nil error:nil];
-    [fm removeItemAtPath:destPath error:nil];
-    [fm copyItemAtPath:extractedPak toPath:destPath error:&err];
-    if (err) {
-        [self downloadFailed:[@"Failed to install: " stringByAppendingString:[err localizedDescription]]];
-        return;
-    }
-
-    NSString *md5 = MD5OfFile(destPath);
-    if (![md5 isEqualToString:SHAREWARE_MD5]) {
-        [fm removeItemAtPath:destPath error:nil];
-        [self downloadFailed:@"File verification failed (MD5 mismatch)."];
-        return;
-    }
+    [self copyPakFilesFromDir:srcId1];
 
     [fm removeItemAtPath:zipPath error:nil];
-    [fm removeItemAtPath:resPath error:nil];
     [fm removeItemAtPath:extractDir error:nil];
 
     [progressBar stopAnimation:nil];
@@ -981,7 +967,7 @@ totalBytesExpectedToWrite:(int64_t)totalBytesExpectedToWrite
     }
 
     NSString *basedir = AppSupportDir();
-    NSMutableArray *args = [NSMutableArray arrayWithObjects:@"-basedir", basedir, nil];
+    NSMutableArray *args = [NSMutableArray arrayWithObjects:@"-basedir", basedir, @"-mem", @"64", nil];
 
     // Parse extra args from text field
     NSString *extra = [argsField stringValue];

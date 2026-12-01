@@ -300,6 +300,13 @@ void Cmd_Exec_f (void)
 	}
 	Con_Printf ("execing %s\n",Cmd_Argv(1));
 	
+#ifdef __APPLE__
+	if (!Q_strcasecmp (Cmd_Argv(1), "default.cfg"))
+		Cbuf_InsertText ("\nbind w +forward\nbind s +back\n"
+			"bind a +left\nbind d +right\n"
+			"bind UPARROW +forward\nbind DOWNARROW +back\n"
+			"bind LEFTARROW +left\nbind RIGHTARROW +right\n");
+#endif
 	Cbuf_InsertText (f);
 	Hunk_FreeToLowMark (mark);
 }

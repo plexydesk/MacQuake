@@ -27,3 +27,7 @@ id1/pak1.pak
 
 # System files
 .DS_Store
+
+.hola/snapshots/
+
+.hola/knowledge/

@@ -29,6 +29,8 @@ static unsigned char current_palette[768];
 
 static NSUInteger prevModifiers = 0;
 static qboolean mouse_locked = false;
+static qboolean mouse_paused = false;
+static id<NSWindowDelegate> windowDelegate;
 
 // External Metal renderer functions
 extern void Metal_InitLayer(CAMetalLayer *layer);
@@ -44,10 +46,13 @@ extern void Metal_Shutdown(void);
 
 static void LockMouse(void)
 {
-    if (mouse_locked || !window)
+    if (mouse_locked || !window || !mouse_avail || mouse_paused ||
+        ![NSApp isActive] || ![window isKeyWindow])
+        return;
+    if (CGAssociateMouseAndMouseCursorPosition(NO) != kCGErrorSuccess)
         return;
     mouse_locked = true;
-    CGAssociateMouseAndMouseCursorPosition(NO);
+    mouse_x = mouse_y = old_mouse_x = old_mouse_y = 0;
     [NSCursor hide];
 }
 
@@ -57,6 +62,7 @@ static void UnlockMouse(void)
         return;
     mouse_locked = false;
     CGAssociateMouseAndMouseCursorPosition(YES);
+    mouse_x = mouse_y = old_mouse_x = old_mouse_y = 0;
     [NSCursor unhide];
 }
 
@@ -355,14 +361,12 @@ void VID_Init(unsigned char *palette)
     [window setTitle:@"MacQuake"];
     window.titleVisibility = NSWindowTitleHidden;
     window.titlebarAppearsTransparent = YES;
+    windowDelegate = [[QuakeWindowDelegate alloc] init];
+    [window setDelegate:windowDelegate];
     [window center];
     [window makeKeyAndOrderFront:nil];
     [window setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
     [NSApp activateIgnoringOtherApps:YES];
-
-    // Set window delegate
-    QuakeWindowDelegate *delegate = [[QuakeWindowDelegate alloc] init];
-    [window setDelegate:delegate];
 
     // Create view with Metal layer
     gameView = [[QuakeView alloc] initWithFrame:frame];
@@ -421,8 +425,10 @@ void VID_Shutdown(void)
     UnlockMouse();
     Metal_Shutdown();
     if (window) {
+        [window setDelegate:nil];
         [window close];
         window = nil;
+        windowDelegate = nil;
     }
     if (d_pzbuffer) {
         free(d_pzbuffer);
@@ -461,6 +467,7 @@ int VID_SetMode(int modenum, unsigned char *palette)
 
 void VID_HandlePause(qboolean pause)
 {
+    mouse_paused = pause;
     if (pause) {
         UnlockMouse();
     } else {
@@ -490,5 +497,9 @@ void VID_PumpEvents(void)
                                               dequeue:YES])) {
             [NSApp sendEvent:event];
         }
+        if ([NSApp isActive] && [window isKeyWindow])
+            LockMouse();
+        else
+            UnlockMouse();
     }
 }

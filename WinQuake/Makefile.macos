@@ -74,6 +74,8 @@ $(SHADER_LIB): $(SHADER_AIR)
 $(BUILDDIR)/%.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(BUILDDIR)/model.o $(BUILDDIR)/pr_cmds.o $(BUILDDIR)/sv_main.o: bspfile.h
+
 $(BUILDDIR)/%.o: %.m
 	$(CC) $(CFLAGS) -fobjc-arc -c $< -o $@
 
@@ -89,7 +91,15 @@ $(LAUNCHER_TARGET): $(LAUNCHER_OBJ)
 
 app: $(APP_BUNDLE)
 
-$(APP_BUNDLE): $(GAME_TARGET) $(LAUNCHER_TARGET) $(SHADER_LIB) Info.plist id1/pak0.pak quake_art.png Quake.icns
+LQ_PAK0 := $(firstword $(wildcard $(CURDIR)/../.librequake-build/full/id1/pak0.pak \
+	$(CURDIR)/../LibreQuake/full/id1/pak0.pak \
+	$(CURDIR)/../LibreQuake/lq1/pak0.pak \
+	id1/pak0.pak))
+LQ_PAK1 := $(firstword $(wildcard $(CURDIR)/../.librequake-build/full/id1/pak1.pak \
+	$(CURDIR)/../LibreQuake/full/id1/pak1.pak \
+	$(CURDIR)/../LibreQuake/lq1/pak1.pak))
+
+$(APP_BUNDLE): $(GAME_TARGET) $(LAUNCHER_TARGET) $(SHADER_LIB) Info.plist $(LQ_PAK0) quake_art.png Quake.icns
 	@echo "Building $(APP_NAME)..."
 	mkdir -p $(APP_MACOS)
 	mkdir -p $(APP_RESOURCES)
@@ -98,9 +108,14 @@ $(APP_BUNDLE): $(GAME_TARGET) $(LAUNCHER_TARGET) $(SHADER_LIB) Info.plist id1/pa
 	cp $(SHADER_LIB) $(APP_RESOURCES)/
 	cp quake_art.png $(APP_RESOURCES)/
 	cp Quake.icns $(APP_RESOURCES)/
-	cp id1/pak0.pak $(APP_RESOURCES)/id1/
+	cp $(LQ_PAK0) $(APP_RESOURCES)/id1/
+	@if [ -n "$(LQ_PAK1)" ]; then cp $(LQ_PAK1) $(APP_RESOURCES)/id1/; fi
+	@echo "Bundled game data: $(LQ_PAK0)$(if $(LQ_PAK1), + $(LQ_PAK1))"
 	cp $(LAUNCHER_TARGET) $(APP_MACOS)/MacQuake
 	cp $(GAME_TARGET) $(APP_MACOS)/quake
+	codesign --force --sign - $(APP_MACOS)/quake
+	codesign --force --deep --sign - $(APP_BUNDLE)
+	touch $(APP_BUNDLE)
 	@echo "Done: $(APP_BUNDLE)"
 
 # -------------------------------------------------------------------------
