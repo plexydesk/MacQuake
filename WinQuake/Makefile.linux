@@ -1,0 +1,111 @@
+# MacQuake Makefile for Linux (x86_64 / ARM64)
+# Uses the original Linux video support: X11 (vid_x.c) + sys_linux.c / snd_linux.c / cd_linux.c
+# Modeled on Makefile.macos (source list) + Makefile.linuxi386 X11 target.
+#
+# Requirements:
+#   gcc, make
+#   X11 headers/libs: libX11 + libXext development files
+#     Arch Linux:   sudo pacman -S xorg-server-devel  (or libx11, libxext)
+#     Ubuntu/Debian: sudo apt install libx11-dev libxext-dev
+#     Fedora:       sudo dnf install libX11-devel libXext-devel
+#
+# Build:
+#   make -f Makefile.linux            # build build_linux/quake.x11
+#   make -f Makefile.linux clean      # clean build artifacts
+#   make -f Makefile.linux install    # install to /usr/local/games (needs sudo or PREFIX=...)
+#   make -f Makefile.linux check      # verify the binary was built and linked
+#
+# Run:
+#   ./build_linux/quake.x11 -basedir /path/to/id1   # or symlink to ~/Quake
+#
+# Notes:
+#   - -std=gnu11 is required: common.h defines `false`/`true` as an enum,
+#     which fails under GCC's default C23 mode.
+#   - -DNO_ASM disables the x86 assembly renderers (d_*.s, r_*.s, surf*.s);
+#     the C software renderers in d_*.c / r_*.c are used instead.
+#   - Xxf86dga (VidMode / DGA) is NOT required by vid_x.c; only -lX11 -lXext.
+
+CC      ?= gcc
+CFLAGS  ?= -O2 -g
+CFLAGS  += -std=gnu11 -fcommon -fno-strict-aliasing -fno-fast-math \
+           -Dstricmp=strcasecmp -Dstrnicmp=strncasecmp \
+           -DNO_ASM -DX11 \
+           -Wno-deprecated-declarations -Wno-implicit-function-declaration \
+           -I.
+
+# X11 flags: prefer pkg-config, fall back to -lX11 -lXext
+X11_CFLAGS := $(shell pkg-config --cflags x11 xext 2>/dev/null)
+X11_LDFLAGS := $(shell pkg-config --libs x11 xext 2>/dev/null)
+ifeq ($(X11_LDFLAGS),)
+  X11_LDFLAGS := -lX11 -lXext
+endif
+
+LDFLAGS := -lm $(X11_LDFLAGS)
+
+BUILDDIR := build_linux
+
+# --------------------------------------------------------------------------
+# Sources — same core as Makefile.macos, with the Linux platform layer
+# --------------------------------------------------------------------------
+# Platform files (Linux X11 video + system + sound + CD):
+#   vid_x.c      X11 video / input (Sys_SendKeyEvents, IN_Init, VID_*)
+#   sys_linux.c  main(), Sys_* file/time/console layer
+#   snd_linux.c  /dev/dsp sound DMA (SNDDMA_*)
+#   cd_linux.c   CD audio (CDAudio_*)
+# vid_x.c provides IN_Init / Sys_SendKeyEvents, so no separate in_linux.c is needed.
+SRCS = \
+	cl_demo.c cl_input.c cl_main.c cl_parse.c cl_tent.c \
+	chase.c cmd.c common.c console.c crc.c cvar.c \
+	draw.c d_edge.c d_fill.c d_init.c d_modech.c d_part.c d_polyse.c \
+	d_scan.c d_sky.c d_sprite.c d_surf.c d_vars.c d_zpoint.c \
+	host.c host_cmd.c keys.c menu.c mathlib.c model.c \
+	net_dgrm.c net_loop.c net_main.c net_vcr.c net_udp.c net_bsd.c nonintel.c \
+	pr_cmds.c pr_edict.c pr_exec.c \
+	r_aclip.c r_alias.c r_bsp.c r_light.c r_draw.c r_efrag.c r_edge.c \
+	r_misc.c r_main.c r_sky.c r_sprite.c r_surf.c r_part.c r_vars.c \
+	screen.c sbar.c sv_main.c sv_phys.c sv_move.c sv_user.c \
+	zone.c view.c wad.c world.c \
+	vid_x.c sys_linux.c \
+	snd_dma.c snd_mem.c snd_mix.c snd_linux.c \
+	cd_linux.c
+
+OBJS := $(patsubst %.c,$(BUILDDIR)/%.o,$(SRCS))
+
+TARGET := $(BUILDDIR)/quake.x11
+
+.PHONY: all clean install check
+
+all: $(TARGET)
+
+$(BUILDDIR):
+	mkdir -p $(BUILDDIR)
+
+## check header deps first so the error message is helpful
+$(BUILDDIR)/check-x11:
+	@if [ ! -f /usr/include/X11/Xlib.h ] && [ ! -f /usr/local/include/X11/Xlib.h ]; then \
+		echo "error: X11 headers not found (X11/Xlib.h). Install the X11 dev package for your distro (see header comment)."; \
+		exit 1; \
+	fi
+
+$(BUILDDIR)/%.o: %.c | $(BUILDDIR) $(BUILDDIR)/check-x11
+	$(CC) $(CFLAGS) $(X11_CFLAGS) -c $< -o $@
+
+$(BUILDDIR)/model.o $(BUILDDIR)/pr_cmds.o $(BUILDDIR)/sv_main.o: bspfile.h
+
+$(TARGET): $(OBJS)
+	$(CC) $(CFLAGS) -o $@ $(OBJS) $(LDFLAGS)
+
+clean:
+	rm -rf $(BUILDDIR)
+
+install: $(TARGET)
+	install -D -m 0755 $(TARGET) $(PREFIX)/bin/quake.x11 2>/dev/null || \
+		{ echo "install needs DESTDIR/PREFIX or root; trying sudo:"; sudo install -D -m 0755 $(TARGET) /usr/local/games/quake.x11; }
+
+check: $(TARGET)
+	@echo "Binary: $(TARGET)"
+	@file $(TARGET)
+	@ldd $(TARGET) | grep -Ei 'libX11|libXext' && echo "X11 link OK" || echo "X11 link MISSING"
+
+# Compilation dependencies
+$(OBJS): | $(BUILDDIR)

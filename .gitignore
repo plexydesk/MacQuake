@@ -1,5 +1,6 @@
 # Build artifacts
 build_macos/
+build_linux/
 *.o
 *.a
 *.so

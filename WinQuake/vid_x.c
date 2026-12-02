@@ -107,7 +107,9 @@ void (*vid_menukeyfn)(int key);
 void VID_MenuKey (int key);
 
 typedef unsigned short PIXEL16;
-typedef unsigned long PIXEL24;
+/* PIXEL24 must be 4 bytes: on 64-bit, unsigned long is 8 bytes, which
+   breaks the 24-in-32 stride in st3_fixup and corrupts the framebuffer. */
+typedef unsigned int PIXEL24;
 static PIXEL16 st2d_8to16table[256];
 static PIXEL24 st2d_8to24table[256];
 static int shiftmask_fl=0;
