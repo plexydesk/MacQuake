@@ -1,22 +1,28 @@
 # MacQuake Makefile for Linux (x86_64 / ARM64)
-# Uses the original Linux video support: X11 (vid_x.c) + sys_linux.c / snd_linux.c / cd_linux.c
+# Two Linux video backends:
+#   X11       : vid_x.c      + sys_linux.c / snd_linux.c / cd_linux.c
+#   Framebuffer: vid_linuxfb.c + sys_linux.c / snd_linux.c / cd_linux.c (no X11)
 # Modeled on Makefile.macos (source list) + Makefile.linuxi386 X11 target.
 #
 # Requirements:
 #   gcc, make
-#   X11 headers/libs: libX11 + libXext development files
+#   X11 headers/libs: libX11 + libXext development files (X11 build only)
 #     Arch Linux:   sudo pacman -S xorg-server-devel  (or libx11, libxext)
 #     Ubuntu/Debian: sudo apt install libx11-dev libxext-dev
 #     Fedora:       sudo dnf install libX11-devel libXext-devel
 #
 # Build:
-#   make -f Makefile.linux            # build build_linux/quake.x11
+#   make -f Makefile.linux            # build build_linux/quake.x11 (X11)
+#   make -f Makefile.linux fb         # build build_linux/quake.fb  (framebuffer, no X11)
 #   make -f Makefile.linux clean      # clean build artifacts
 #   make -f Makefile.linux install    # install to /usr/local/games (needs sudo or PREFIX=...)
 #   make -f Makefile.linux check      # verify the binary was built and linked
+#   make -f Makefile.linux check-fb   # verify the framebuffer binary was built
 #
 # Run:
 #   ./build_linux/quake.x11 -basedir /path/to/id1   # or symlink to ~/Quake
+#   sudo ./build_linux/quake.fb -basedir . -width 640 -height 480
+#   sudo ./build_linux/quake.fb -fb /dev/fb0 -basedir .
 #
 # Notes:
 #   - -std=gnu11 is required: common.h defines `false`/`true` as an enum,
@@ -24,12 +30,15 @@
 #   - -DNO_ASM disables the x86 assembly renderers (d_*.s, r_*.s, surf*.s);
 #     the C software renderers in d_*.c / r_*.c are used instead.
 #   - Xxf86dga (VidMode / DGA) is NOT required by vid_x.c; only -lX11 -lXext.
+#   - Framebuffer (quake.fb) needs no X11 at runtime; run it from a VT/console
+#     (not inside X) and point it at /dev/fb0 with -fb. It uses stdin raw
+#     keyboard input; mouse is not wired up on fb yet.
 
 CC      ?= gcc
 CFLAGS  ?= -O2 -g
 CFLAGS  += -std=gnu11 -fcommon -fno-strict-aliasing -fno-fast-math \
            -Dstricmp=strcasecmp -Dstrnicmp=strncasecmp \
-           -DNO_ASM -DX11 \
+           -DNO_ASM \
            -Wno-deprecated-declarations -Wno-implicit-function-declaration \
            -I.
 
@@ -40,20 +49,12 @@ ifeq ($(X11_LDFLAGS),)
   X11_LDFLAGS := -lX11 -lXext
 endif
 
-LDFLAGS := -lm $(X11_LDFLAGS)
-
 BUILDDIR := build_linux
 
 # --------------------------------------------------------------------------
-# Sources — same core as Makefile.macos, with the Linux platform layer
+# Sources — same core for both backends, only the video driver differs
 # --------------------------------------------------------------------------
-# Platform files (Linux X11 video + system + sound + CD):
-#   vid_x.c      X11 video / input (Sys_SendKeyEvents, IN_Init, VID_*)
-#   sys_linux.c  main(), Sys_* file/time/console layer
-#   snd_linux.c  /dev/dsp sound DMA (SNDDMA_*)
-#   cd_linux.c   CD audio (CDAudio_*)
-# vid_x.c provides IN_Init / Sys_SendKeyEvents, so no separate in_linux.c is needed.
-SRCS = \
+COMMON_SRCS = \
 	cl_demo.c cl_input.c cl_main.c cl_parse.c cl_tent.c \
 	chase.c cmd.c common.c console.c crc.c cvar.c \
 	draw.c d_edge.c d_fill.c d_init.c d_modech.c d_part.c d_polyse.c \
@@ -64,48 +65,77 @@ SRCS = \
 	r_aclip.c r_alias.c r_bsp.c r_light.c r_draw.c r_efrag.c r_edge.c \
 	r_misc.c r_main.c r_sky.c r_sprite.c r_surf.c r_part.c r_vars.c \
 	screen.c sbar.c sv_main.c sv_phys.c sv_move.c sv_user.c \
-	zone.c view.c wad.c world.c \
-	vid_x.c sys_linux.c \
+	zone.c view.c wad.c world.c
+
+PLATFORM_SRCS = \
+	sys_linux.c \
 	snd_dma.c snd_mem.c snd_mix.c snd_linux.c \
 	cd_linux.c
 
-OBJS := $(patsubst %.c,$(BUILDDIR)/%.o,$(SRCS))
+X11_SRCS = $(COMMON_SRCS) vid_x.c $(PLATFORM_SRCS)
+FB_SRCS  = $(COMMON_SRCS) vid_linuxfb.c $(PLATFORM_SRCS)
 
-TARGET := $(BUILDDIR)/quake.x11
+# separate object dirs so both binaries can coexist
+X11_OBJS := $(patsubst %.c,$(BUILDDIR)/x11/%.o,$(X11_SRCS))
+FB_OBJS  := $(patsubst %.c,$(BUILDDIR)/fb/%.o,$(FB_SRCS))
 
-.PHONY: all clean install check
+TARGET_X11 := $(BUILDDIR)/quake.x11
+TARGET_FB  := $(BUILDDIR)/quake.fb
 
-all: $(TARGET)
+.PHONY: all fb clean install check check-fb
 
-$(BUILDDIR):
-	mkdir -p $(BUILDDIR)
+all: $(TARGET_X11)
 
-## check header deps first so the error message is helpful
+fb: $(TARGET_FB)
+
+$(BUILDDIR) $(BUILDDIR)/x11 $(BUILDDIR)/fb:
+	mkdir -p $@
+
+## check header deps first so the error message is helpful (X11 only)
 $(BUILDDIR)/check-x11:
 	@if [ ! -f /usr/include/X11/Xlib.h ] && [ ! -f /usr/local/include/X11/Xlib.h ]; then \
 		echo "error: X11 headers not found (X11/Xlib.h). Install the X11 dev package for your distro (see header comment)."; \
 		exit 1; \
 	fi
 
-$(BUILDDIR)/%.o: %.c | $(BUILDDIR) $(BUILDDIR)/check-x11
-	$(CC) $(CFLAGS) $(X11_CFLAGS) -c $< -o $@
+$(BUILDDIR)/x11/%.o: %.c | $(BUILDDIR) $(BUILDDIR)/x11 $(BUILDDIR)/check-x11
+	$(CC) $(CFLAGS) -DX11 $(X11_CFLAGS) -c $< -o $@
 
-$(BUILDDIR)/model.o $(BUILDDIR)/pr_cmds.o $(BUILDDIR)/sv_main.o: bspfile.h
+$(BUILDDIR)/fb/%.o: %.c | $(BUILDDIR) $(BUILDDIR)/fb
+	$(CC) $(CFLAGS) -DFB -c $< -o $@
 
-$(TARGET): $(OBJS)
-	$(CC) $(CFLAGS) -o $@ $(OBJS) $(LDFLAGS)
+$(BUILDDIR)/x11/model.o $(BUILDDIR)/x11/pr_cmds.o $(BUILDDIR)/x11/sv_main.o: bspfile.h
+$(BUILDDIR)/fb/model.o $(BUILDDIR)/fb/pr_cmds.o $(BUILDDIR)/fb/sv_main.o: bspfile.h
+
+$(TARGET_X11): $(X11_OBJS)
+	$(CC) $(CFLAGS) -DX11 -o $@ $(X11_OBJS) -lm $(X11_LDFLAGS)
+
+$(TARGET_FB): $(FB_OBJS)
+	$(CC) $(CFLAGS) -DFB -o $@ $(FB_OBJS) -lm
 
 clean:
 	rm -rf $(BUILDDIR)
 
-install: $(TARGET)
-	install -D -m 0755 $(TARGET) $(PREFIX)/bin/quake.x11 2>/dev/null || \
-		{ echo "install needs DESTDIR/PREFIX or root; trying sudo:"; sudo install -D -m 0755 $(TARGET) /usr/local/games/quake.x11; }
+install: $(TARGET_X11)
+	install -D -m 0755 $(TARGET_X11) $(PREFIX)/bin/quake.x11 2>/dev/null || \
+		{ echo "install needs DESTDIR/PREFIX or root; trying sudo:"; sudo install -D -m 0755 $(TARGET_X11) /usr/local/games/quake.x11; }
 
-check: $(TARGET)
-	@echo "Binary: $(TARGET)"
-	@file $(TARGET)
-	@ldd $(TARGET) | grep -Ei 'libX11|libXext' && echo "X11 link OK" || echo "X11 link MISSING"
+install-fb: $(TARGET_FB)
+	install -D -m 0755 $(TARGET_FB) $(PREFIX)/bin/quake.fb 2>/dev/null || \
+		{ echo "install-fb needs DESTDIR/PREFIX or root; trying sudo:"; sudo install -D -m 0755 $(TARGET_FB) /usr/local/games/quake.fb; }
+
+check: $(TARGET_X11)
+	@echo "Binary: $(TARGET_X11)"
+	@file $(TARGET_X11)
+	@ldd $(TARGET_X11) | grep -Ei 'libX11|libXext' && echo "X11 link OK" || echo "X11 link MISSING"
+
+check-fb: $(TARGET_FB)
+	@echo "Binary: $(TARGET_FB)"
+	@file $(TARGET_FB)
+	@if ldd $(TARGET_FB) | grep -qi 'libX11'; then echo "FAIL: quake.fb should not link X11"; exit 1; fi
+	@echo "Framebuffer link OK (no X11)"
+	@ldd $(TARGET_FB) | grep -E 'libc|libm' | head -5
 
 # Compilation dependencies
-$(OBJS): | $(BUILDDIR)
+$(X11_OBJS): | $(BUILDDIR) $(BUILDDIR)/x11
+$(FB_OBJS): | $(BUILDDIR) $(BUILDDIR)/fb
