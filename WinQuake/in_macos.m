@@ -205,6 +205,67 @@ static void IN_GamepadPoll (void)
 	}
 }
 
+// Called from Sys_SendKeyEvents while SCR_ModalMessage spins (key_count ==
+// -1): the normal IN_Commands poll is blocked inside the dialog, so answer
+// it here. A = yes, B = no, Start = escape. The first sample of each spin
+// is only a baseline, because the button that opened the dialog is usually
+// still down and must not answer it
+void IN_ModalKeys (qboolean active)
+{
+	static int modal_prev = -1;
+	GCExtendedGamepad *ext;
+	int now = 0;
+
+	if (!active) {
+		modal_prev = -1;
+		return;
+	}
+
+	if (!pad_enable.value || !pad_controller)
+		return;
+	if (![GCController.controllers containsObject:pad_controller])
+		return;
+
+	ext = pad_controller.extendedGamepad;
+	if (!ext)
+		return;
+
+	if (ext.buttonA.isPressed)
+		now |= 1;
+	if (ext.buttonB.isPressed)
+		now |= 2;
+	if (ext.buttonMenu.isPressed)
+		now |= 4;
+
+	if (modal_prev < 0) {
+		modal_prev = now;
+		return;
+	}
+
+	if ((now & 1) && !(modal_prev & 1)) {
+		Key_Event ('y', true);
+		Key_Event ('y', false);
+	}
+	if ((now & 2) && !(modal_prev & 2)) {
+		Key_Event ('n', true);
+		Key_Event ('n', false);
+	}
+	if ((now & 4) && !(modal_prev & 4)) {
+		Key_Event (K_ESCAPE, true);
+		Key_Event (K_ESCAPE, false);
+	}
+	modal_prev = now;
+}
+
+
+// Mouse state (from vid_macos.m)
+extern float mouse_x, mouse_y;
+extern float old_mouse_x, old_mouse_y;
+extern int mouse_buttons;
+extern int mouse_buttonstate;
+extern int mouse_oldbuttonstate;
+extern qboolean mouse_avail;
+
 void IN_Init(void)
 {
 	Cvar_RegisterVariable(&m_filter);
