@@ -257,8 +257,19 @@ void Sys_Sleep(void)
 	usleep(1000);
 }
 
+extern void VID_PumpEvents(void);
+extern void IN_ModalKeys (qboolean active);
+
 void Sys_SendKeyEvents(void)
 {
+	// SCR_ModalMessage and the console "press a key" loop spin here waiting
+	// for a key; with an empty stub no event is ever delivered and the app
+	// hangs, so pump. key_count == -1 marks the modal spin, which is the
+	// only place the gamepad answers the dialog directly
+	VID_PumpEvents ();
+	IN_ModalKeys (key_count == -1);
+	if (key_count == -1)
+		usleep (1000);
 }
 
 void Sys_LineRefresh(void)

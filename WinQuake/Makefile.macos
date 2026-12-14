@@ -11,7 +11,7 @@ CFLAGS = -O2 -g -arch arm64 \
 	-I.
 
 GAME_LDFLAGS = -framework Cocoa -framework Metal -framework MetalKit \
-	-framework CoreAudio -framework AudioUnit -framework CoreFoundation \
+	-framework GameController -framework CoreAudio -framework AudioUnit -framework CoreFoundation \
 	-framework QuartzCore \
 	-lm
 
