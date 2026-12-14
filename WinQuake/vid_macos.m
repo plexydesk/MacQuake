@@ -482,6 +482,18 @@ void D_EndDirectRect(int x, int y, int width, int height)
 
 void VID_PumpEvents(void)
 {
+    // The cursor must be free whenever the menu is up or the window is not
+    // key: that is the in-game escape hatch back to the Mac
+    if (window) {
+        BOOL want_locked = [window isKeyWindow] && (key_dest != key_menu);
+        if (want_locked != mouse_locked) {
+            if (want_locked)
+                LockMouse();
+            else
+                UnlockMouse();
+        }
+    }
+
     @autoreleasepool {
         NSEvent *event;
         while ((event = [NSApp nextEventMatchingMask:NSEventMaskAny
